@@ -1,0 +1,36 @@
+# AiCl PQC Lab V1.0.0
+
+AiCl PQC Lab is a practical, community-oriented security laboratory being prepared for open-source release. It explores post-quantum cryptography (PQC), infrastructure security, secure networking and cryptographic agility through small experiments that readers can repeat on systems they control.
+
+**Lab question:** When a client supports hybrid key exchange, how can an observer tell whether a particular connection actually used it? Start with one local check, then follow the same question through SSH, TLS and a private overlay network. The examples name the clients used so that others can compare implementations.
+
+## Quick start
+
+On macOS, open Terminal and run these two offline commands with the system OpenSSH client. This first experiment needs no account, network connection, key or configuration change.
+
+```bash
+/usr/bin/ssh -V
+/usr/bin/ssh -Q kex | awk '$0=="mlkem768x25519-sha256"'
+```
+
+The reviewed Mac reported OpenSSH 10.5p1 and printed `mlkem768x25519-sha256`. That line establishes client support. If the query succeeds but returns no matching line, record that outcome with the client version. To see the preference order or test a connection, follow the [validation procedures and prerequisites](docs/validation.md). For a first reading, see the [diagram, glossary and platform matrix](docs/field-guide.md).
+
+## Results at a glance
+
+| Experiment | Result | Evidence available |
+| --- | --- | --- |
+| Mac ↔ iOS over Tailscale | 10/10 direct path probes. A later TSMP probe traversed WireGuard. The peer then reported `wg-v1-ts-pqh-v1` and `hybrid-pq`. | The earlier path-only status sample lacked the marker. The original LAN run remains operator-reported. |
+| OpenSSH 10.5p1 | ML-KEM and SNTRUP are supported and preferred for the tested destination, with classical options available. | Local capability and effective-policy checks. |
+| GitHub SSH | With an officially verified host key, ML-KEM and both SNTRUP wire names completed key exchange. | Both NEWKEYS directions observed on each connection. GitHub denied user authentication. The diagnostic retry offered zero public keys. |
+| Homebrew OpenSSL 4.1.0 | Completed TLS 1.3 with X25519MLKEM768. Certificate and hostname verification succeeded. | Selected group printed by the client in the same run. |
+| Homebrew curl | Completed a verified HTTPS request restricted to TLS 1.3 and X25519MLKEM768. HTTP 200. | Group inferred from the single-group constraint and successful fresh exchange. |
+| Brave | Brave reported TLS 1.3 and X25519MLKEM768 for a completed, uncached HTTPS document (HTTP 200). | Fresh isolated browser session, security state secure. The original browser run remains operator-reported. |
+
+The [evidence register](docs/evidence.md) gives the source and limits of each result. The [acceptance review](docs/acceptance.md) records what was repeated for this edition. These are client-side experiments. They do not establish production readiness, an independent audit or end-to-end quantum resistance.
+
+## Repeating and extending the lab
+
+- Use the [threat model and disclosure guidance](SECURITY.md) before collecting evidence.
+- Consult the [rollback and privacy notes](docs/operations.md) if comparing an existing customization with its previous state.
+- Submit sanitized observations using the [contribution guide](CONTRIBUTING.md). Failed and inconclusive runs are welcome.
+- See the [change log and proposed research](CHANGELOG.md). See the [v1.0.0 release notes](docs/release-v1.0.0.md) and [MIT license](LICENSE).
