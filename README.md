@@ -21,12 +21,12 @@ The reviewed Mac reported OpenSSH 10.5p1 and printed `mlkem768x25519-sha256`. Th
 | --- | --- | --- |
 | Mac ↔ iOS over Tailscale | 10/10 direct path probes. A later TSMP probe traversed WireGuard. The peer then reported `wg-v1-ts-pqh-v1` and `hybrid-pq`. | The earlier path-only status sample lacked the marker. The original LAN run remains operator-reported. |
 | OpenSSH 10.5p1 | ML-KEM and SNTRUP are supported and preferred for the tested destination, with classical options available. | Local capability and effective-policy checks. |
-| GitHub SSH | With an officially verified host key, ML-KEM and both SNTRUP wire names completed key exchange. | Both NEWKEYS directions observed on each connection. GitHub denied user authentication. The diagnostic retry offered zero public keys. |
+| GitHub SSH | Phase 4 verified GitHub’s host key, completed ML-KEM key exchange and authenticated the expected account with the dedicated Ed25519 key in one session. | Separate forced tests also authenticated with each SNTRUP wire name. Automatic fallback was not tested. Earlier authentication denials are recorded in the evidence register. |
 | Homebrew OpenSSL 4.1.0 | Completed TLS 1.3 with X25519MLKEM768. Certificate and hostname verification succeeded. | Selected group printed by the client in the same run. |
 | Homebrew curl | Completed a verified HTTPS request restricted to TLS 1.3 and X25519MLKEM768. HTTP 200. | Group inferred from the single-group constraint and successful fresh exchange. |
-| Brave | Brave reported TLS 1.3 and X25519MLKEM768 for a completed, uncached HTTPS document (HTTP 200). | Fresh isolated browser session, security state secure. The original browser run remains operator-reported. |
+| Brave | The original test is owner-reported. The independent closure test and a clean Phase 5 repeat each observed TLS 1.3 and X25519MLKEM768. | In both later tests, Brave reported a secure, uncached document that completed with HTTP 200. The original run’s negotiated group and certificate result were not independently verified. |
 
-The [evidence register](docs/evidence.md) gives the source and limits of each result. The [acceptance review](docs/acceptance.md) records what was repeated for this edition. These are client-side experiments. They do not establish production readiness, an independent audit or end-to-end quantum resistance.
+The [evidence register](docs/evidence.md) gives the source and limits of each result. The [Phase 4 acceptance record](docs/phase-4-final-acceptance.md) gives the same-session SSH evidence. Ed25519 authenticates the account. Hybrid key exchange establishes transport keys. The [acceptance review](docs/acceptance.md) records what was repeated for this edition. These are client-side experiments. They do not establish production readiness, an independent audit or end-to-end quantum resistance.
 
 ## Repeating and extending the lab
 
