@@ -16,3 +16,20 @@ jobs:
         run: python3 tools/check.py markdown
       - name: Validate documentation links
         run: python3 tools/check.py links
+      - name: Test documentation examples
+        run: |
+          bash --version
+          awk -W version
+          python3 tools/check-doc-examples.py
+          if command -v gawk >/dev/null; then
+            gawk --version
+            python3 tools/check-doc-examples.py --awk 'gawk --posix'
+          else
+            printf '%s\n' 'SKIP GNU awk: unavailable on this runner'
+          fi
+          if command -v mawk >/dev/null; then
+            mawk -W version
+            python3 tools/check-doc-examples.py --awk mawk
+          else
+            printf '%s\n' 'SKIP mawk: unavailable on this runner'
+          fi
