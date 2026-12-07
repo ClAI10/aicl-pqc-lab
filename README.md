@@ -15,7 +15,7 @@ On macOS, open Terminal and run these two offline commands with the system OpenS
 
 The reviewed Mac reported OpenSSH 10.5p1 and printed `mlkem768x25519-sha256`. That line establishes client support. If the query succeeds but returns no matching line, record that outcome with the client version. To see the preference order or test a connection, follow the [validation procedures and prerequisites](docs/validation.md). For a first reading, see the [diagram, glossary and platform matrix](docs/field-guide.md).
 
-The first release was v1.0.0. The latest published maintenance release is v1.0.1. See the [release history](CHANGELOG.md).
+See the [latest published release on GitHub](https://github.com/ClAI10/aicl-pqc-lab/releases/latest) for source archives and release notes, or browse the [change log](CHANGELOG.md).
 
 ## Historical v1.0.0 experiment results
 
@@ -35,4 +35,4 @@ The [evidence register](docs/evidence.md) gives the source and limits of each re
 - Use the [threat model and disclosure guidance](SECURITY.md) before collecting evidence.
 - Consult the [rollback and privacy notes](docs/operations.md) if comparing an existing customization with its previous state.
 - Submit sanitized observations using the [contribution guide](CONTRIBUTING.md). Failed and inconclusive runs are welcome.
-- See the [change log and proposed research](CHANGELOG.md). See the [v1.0.0 release notes](docs/release-v1.0.0.md) and [MIT license](LICENSE).
+- See the [proposed research](CHANGELOG.md), [historical notes for the original experiments](docs/release-v1.0.0.md) and [MIT license](LICENSE).

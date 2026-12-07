@@ -1,9 +1,9 @@
 # Change log
 
-## Unreleased — v1.0.2 candidate
+## v1.0.2
 
-- Buffer Tailscale and OpenSSL evidence until the producer and all filters succeed. Test failed commands, partial output and malformed peer status with offline fixtures.
-- Extend secret detection to reachable Git objects and document commit and merge identity checks.
+- The Tailscale and OpenSSL examples now emit evidence only after the command and all filters succeed. The Tailscale parser rejects duplicate JSON keys at any depth. Offline tests cover command and filter failures, partial output and malformed peer status.
+- The repository checks now scan reachable Git objects for common secrets. The contribution guide documents how maintainers verify commit and merge identities.
 
 ## [v1.0.1](https://github.com/ClAI10/aicl-pqc-lab/releases/tag/v1.0.1) — 2026-12-07
 
