@@ -1,10 +1,19 @@
 # Change log
 
-## AiCl PQC Lab V1.0.0 — pending owner acceptance
+## v1.0.2
+
+- The Tailscale and OpenSSL examples now emit evidence only after the command and all filters succeed. The Tailscale parser rejects duplicate JSON keys at any depth. Offline tests cover command and filter failures, partial output and malformed peer status.
+- The repository checks now scan reachable Git objects for common secrets. The contribution guide documents how maintainers verify commit and merge identities.
+
+## [v1.0.1](https://github.com/ClAI10/aicl-pqc-lab/releases/tag/v1.0.1) — 2026-12-07
+
+- Fixed the SSH evidence filter and added regression coverage for LF, CRLF and filter failures.
+
+## [v1.0.0](https://github.com/ClAI10/aicl-pqc-lab/releases/tag/v1.0.0) — 2026-12-06
 
 - Documented offline OpenSSH and Homebrew TLS capability checks, effective SSH preferences and the owner-reported Mac/iPhone, SSH, TLS and browser experiments.
 - Added a read-only quick start, evidence register, validation procedures, threat model, rollback guidance and local documentation checks.
-- Added [pre-release validation results and release notes](docs/release-v1.0.0.md), prepared GitHub Actions checks and adopted the owner-approved MIT license.
+- Added [historical pre-release validation results and release notes](docs/release-v1.0.0.md), prepared GitHub Actions checks and adopted the owner-approved MIT license.
 
 ## Proposed research beyond V1.0.0
 

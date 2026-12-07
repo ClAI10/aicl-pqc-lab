@@ -61,14 +61,14 @@ def marker(group):
     return "debug1: kex: algorithm: " + group
 
 
-def run_shell(script, strict=True):
+def run_shell(script, strict=True, stdin=None):
     flags = ("-euo", "pipefail") if strict else ()
     with tempfile.TemporaryDirectory() as temp:
         # Use shell built-ins and the explicitly resolved AWK executable only.
         env = {"HOME": temp, "PATH": temp, "LC_ALL": "C"}
         return subprocess.run(
             [*BASH, *flags, "-c", script], cwd=temp, env=env, text=True,
-            capture_output=True, timeout=8,
+            capture_output=True, timeout=8, input=stdin,
         )
 
 
@@ -158,7 +158,8 @@ def check_documentation(engine):
                 result = subprocess.run(
                     [*engine, "-v", "group=mlkem768x25519-sha256", "-v", "ssh_exit=1",
                      "-v", "peer=synthetic", program],
-                    input="synthetic input\n", text=True, capture_output=True, timeout=8,
+                    input="CONNECTION ESTABLISHED\nProtocol version: TLSv1.3\nVerification: OK\n",
+                    text=True, capture_output=True, timeout=8,
                 )
                 assert result.returncode == 0 and not result.stderr, (path.relative_to(ROOT), result.stderr)
                 awk_count += 1
@@ -166,36 +167,141 @@ def check_documentation(engine):
     print(f"PASS {shell_count} Bash blocks and {awk_count} AWK programs")
 
 
-def check_adjacent_examples(candidate, engine):
-    tailscale = candidate.split("## 3. Tailscale", 1)[1].split("## 4. Homebrew", 1)[0]
-    [json_probe] = re.findall(r"python3 -c '([^']+)'", tailscale)
-    compile(json_probe, "Tailscale JSON example", "exec")
+def check_network_blocks(candidate, engine):
+    section = candidate.split("## 3. Tailscale", 1)[1]
+    tailscale, tls = section.split("## 4. Homebrew", 1)
+    [peer_block] = blocks(tailscale)
+    setup, connection, _ = blocks(tls.split("## 5. Brave", 1)[0])
+
+    # Each producer and filter emits its normal output first. Inject the fault
+    # afterward to exercise the real block's handling of partial output.
+    fixtures = r'''
+stage() {
+    local kind=$1 count=0
+    if [[ -f $HOME/$kind ]]; then read -r count < "$HOME/$kind"; fi
+    count=$((count + 1))
+    printf '%s\n' "$count" > "$HOME/$kind"
+    if [[ $fault == "$kind$count" ]]; then
+        printf 'private-fixture-detail\n' >&2
+        return 7
+    fi
+}
+tailscale() {
+    case "$1 $2" in
+        "ping --c"|"ping --tsmp") echo 'pong from synthetic via 192.0.2.1:123 in 12ms' ;;
+        "status --verbose") echo '192.0.2.1 synthetic x x active; hybrid-pq;' ;;
+        "status --json") printf '%s\n' "$payload" ;;
+        *) return 99 ;;
+    esac
+    stage producer
+}
+env() {
+    [[ $* == *"-verify_return_error"* && $* == *"-verify_hostname lab.test"* ]] || return 99
+    printf '%s\n' 'CONNECTION ESTABLISHED' 'Protocol version: TLSv1.3'
+    if [[ $fault != incomplete ]]; then echo 'Verification: OK'; fi
+    echo 'Peer Temp Key: X25519MLKEM768'
+    stage producer
+}
+awk() { "${awk_engine[@]}" "$@" && stage filter; }
+python3() { "$python" "$@" && stage filter; }
+tr() { /usr/bin/tr "$@" && stage filter; }
+brew() { echo "$HOME"; }
+target=lab.test
+ossl=fixture
+'''
+    # Homebrew commands are invoked by absolute path in the setup example.
+    setup_clients = r'''
+/bin/mkdir "$HOME/bin"
+for client in openssl curl; do
+    printf '%s\n' '#!/bin/bash' 'case "$1" in' \
+        'version) echo "OpenSSL fixture" ;;' \
+        'list) echo "X25519MLKEM768" ;;' \
+        '-q) echo "curl fixture OpenSSL/fixture" ;;' \
+        '*) exit 99 ;;' 'esac' \
+        '[[ "$1" != "$FAIL_CLIENT" ]]' > "$HOME/bin/$client"
+    /bin/chmod 700 "$HOME/bin/$client"
+done
+'''
     peer = "192.0.2.1"
-    healthy = {"Peer": {"test": {"TailscaleIPs": [peer], "Protocol": "wg-v1-ts-pqh-v1"}}}
-    for payload, expected, status in (
-        (json.dumps(healthy), "protocol wg-v1-ts-pqh-v1", 0),
-        ('{"Peer":{}}', "protocol unavailable or unknown", 0),
-        ("broken JSON", "Peer status unavailable", 1),
+    row = {"TailscaleIPs": [peer], "Protocol": "wg-v1-ts-pqh-v1"}
+    healthy = json.dumps({"Peer": {"test": row}})
+    prefix = (f"awk_engine=({shlex.join(engine)})\n"
+              f"python={shlex.quote(sys.executable)}\n")
+    total = 0
+
+    def probe(block, fault="", payload=healthy, client=""):
+        nonlocal total
+        total += 1
+        settings = (f"fault={shlex.quote(fault)}\npayload={shlex.quote(payload)}\n"
+                    f"export FAIL_CLIENT={shlex.quote(client)}\n")
+        script = prefix + settings + fixtures
+        if block == setup:
+            script += setup_clients
+        return run_shell(script + "\n" + block, stdin=peer + "\n")
+
+    def reject(result):
+        assert result.returncode != 0 and not result.stdout, result
+        lines = result.stderr.splitlines()
+        assert lines[-1] in {
+            "Tailscale probe or filter failed", "OpenSSL probe or filter failed",
+            "TLS capability probe or filter failed",
+        }, result.stderr
+        if lines[-1].startswith("TLS capability"):
+            assert len(lines) == 1
+        else:
+            assert len(lines) == 2 and re.fullmatch(
+                r"(?:Tailscale (?:ping|status|TSMP|JSON|marker)|OpenSSL) producer=\d+ filter=\d+",
+                lines[0],
+            ), result.stderr
+
+    for block, expected, producers, filters in (
+        (peer_block, ["1 direct 12 ms", "hybrid-pq present", "TSMP reply",
+                      "protocol wg-v1-ts-pqh-v1", "hybrid marker present"], 5, 5),
+        (connection, ["CONNECTION ESTABLISHED", "Protocol version: TLSv1.3",
+                      "Verification: OK", "Selected X25519MLKEM768"], 1, 1),
+        (setup, ["OpenSSL fixture", "X25519MLKEM768", "curl fixture", "OpenSSL/fixture"], 0, 4),
     ):
-        result = subprocess.run(
-            [sys.executable, "-c", json_probe], input=payload, env={"PEER": peer},
-            capture_output=True, text=True, timeout=8,
-        )
-        assert result.returncode == status and (result.stdout + result.stderr).strip() == expected
-    for start, text, payload, expected in (
-        ("awk '/^pong", tailscale,
-         "pong from synthetic via 192.0.2.1:123 in 12ms\n", "1 direct 12 ms"),
-        ("awk '/^CONNECTION ESTABLISHED", candidate,
-         "CONNECTION ESTABLISHED\nProtocol version: TLSv1.3\nVerification: OK\n",
-         "CONNECTION ESTABLISHED\nProtocol version: TLSv1.3\nVerification: OK"),
+        result = probe(block)
+        assert result.returncode == 0 and result.stdout.splitlines() == expected and not result.stderr, result
+        for kind, count in (("producer", producers), ("filter", filters)):
+            for index in range(1, count + 1):
+                failure = probe(block, fault=f"{kind}{index}")
+                reject(failure)
+                if block != setup:
+                    assert kind + "=7" in failure.stderr, failure.stderr
+    reject(probe(connection, fault="incomplete"))
+    for client in ("version", "list", "-q"):
+        reject(probe(setup, client=client))
+
+    for payload in ("broken JSON", "[]", "{}", '{"Peer":null}', '{"Peer":[]}',
+                    '{"Peer":{"x":null}}', '{"Peer":{"x":{"TailscaleIPs":"192.0.2.1"}}}',
+                    '{"Peer":{"x":{"TailscaleIPs":[17]}}}'):
+        reject(probe(peer_block, payload=payload))
+    # Build the repeated members as JSON text so a Python dict cannot collapse them.
+    peer_map = json.dumps({"test": row})
+    for payload in (
+        '{"Peer":{}, "Peer":' + peer_map + '}',
+        '{"Peer":' + peer_map + ', "Peer":' + peer_map + '}',
+        '{"Peer":{"test":{"TailscaleIPs":["192.0.2.1"],"Protocol":"wg-v1","Protocol":"wg-v1-ts-pqh-v1"}}}',
+        '{"Peer":{"test":{"TailscaleIPs":["192.0.2.1"],"Protocol":"wg-v1-ts-pqh-v1","Protocol":"wg-v1-ts-pqh-v1"}}}',
+        '{"Peer":' + peer_map + ', "Extra":[{"nested":{"key":1,"key":2}}]}',
     ):
-        program = start.split("'", 1)[1] + text.split(start, 1)[1].split("'", 1)[0]
-        result = subprocess.run([*engine, program], input=payload, capture_output=True, text=True, timeout=8)
-        assert result.returncode == 0 and result.stdout.strip() == expected and not result.stderr
-    print("PASS three Tailscale JSON cases and two Tailscale/OpenSSL AWK smoke cases")
+        result = probe(peer_block, payload=payload)
+        reject(result)
+        assert result.stderr.splitlines()[0] == "Tailscale JSON producer=0 filter=1", result.stderr
+
+    for peers in ({}, {"x": row, "y": row}, {"x": {"TailscaleIPs": [peer]}},
+                  {"x": dict(row, Protocol="private-fixture-detail")}):
+        result = probe(peer_block, payload=json.dumps({"Peer": peers}))
+        assert result.returncode == 0 and not result.stderr
+        assert result.stdout.splitlines()[3] == "protocol unavailable or unknown"
+        assert "private-fixture-detail" not in result.stdout
+    print(f"PASS {total} offline Tailscale, TLS setup and OpenSSL documentation cases")
 
 
 def main():
+    if not __debug__:
+        sys.exit("Run documentation checks with Python assertions enabled")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--awk", default="awk", help="AWK executable and optional flags")
     options = shlex.split(parser.parse_args().awk)
@@ -207,7 +313,7 @@ def main():
     check_pipeline_status()
     check_ssh(candidate, engine)
     check_documentation(engine)
-    check_adjacent_examples(candidate, engine)
+    check_network_blocks(candidate, engine)
 
 
 if __name__ == "__main__":

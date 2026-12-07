@@ -113,66 +113,124 @@ Use the loop only after the pin is confirmed. Clear `trust_options` after testin
 Keep both devices on the same known LAN. Enter the peer’s Tailscale IP privately when prompted. The status filter matches that peer alone. The CLI must support verbose peer status. Each ping runs through to the requested count even after a direct reply.
 
 ```bash
-read -rsp 'Peer Tailscale IP: ' peer; printf '\n'
-tailscale ping --c 10 --until-direct=false "$peer" 2>/dev/null |
-  awk '/^pong / && $NF ~ /^[0-9]+([.][0-9]+)?(ms|µs|s)$/ {
-    path=($0 ~ / via DERP\(/ ? "DERP" : ($0 ~ / via (\[[[:xdigit:]:]+\]|[0-9.]+):[0-9]+ in / ? "direct" : "unclassified"))
-    unit=$NF; sub(/^[0-9.]+/, "", unit)
-    print ++n, path, ($NF+0)*(unit=="s" ? 1000 : (unit=="µs" ? 0.001 : 1)), "ms"
-  }'
-printf 'ping exit %s\n' "${PIPESTATUS[0]}"
-tailscale status --verbose 2>/dev/null | awk -v peer="$peer" '
-  $1==peer {found=1; print (($5=="active;" || $5=="idle;") && ($6=="hybrid-pq;" || $6=="hybrid-pq") ? "hybrid-pq present" : "hybrid-pq label absent")}
-  END {if(!found) print "peer status unavailable"}'
-printf 'status exit %s\n' "${PIPESTATUS[0]}"
-# TSMP sends traffic through WireGuard. Sample the same peer immediately afterward.
-tailscale ping --tsmp --c 1 --timeout=4s "$peer" 2>/dev/null |
-  awk '/^pong from /{print "TSMP reply"}'
-printf 'TSMP exit %s\n' "${PIPESTATUS[0]}"
-tailscale status --json 2>/dev/null | PEER="$peer" python3 -c '
+(
+  read -rsp 'Peer Tailscale IP: ' peer || exit 1
+  [[ -n $peer ]] || exit 1
+  set -o pipefail
+  if markers=$(
+    exec 3>&2 2>/dev/null
+    failed() {
+      printf 'Tailscale %s producer=%s filter=%s\n' "$1" "$2" "$3" >&3
+      exit 1
+    }
+    tailscale ping --c 10 --until-direct=false "$peer" 2>/dev/null |
+      awk '/^pong / && $NF ~ /^[0-9]+([.][0-9]+)?(ms|µs|s)$/ {
+        path=($0 ~ / via DERP\(/ ? "DERP" : ($0 ~ / via (\[[[:xdigit:]:]+\]|[0-9.]+):[0-9]+ in / ? "direct" : "unclassified"))
+        unit=$NF; sub(/^[0-9.]+/, "", unit)
+        print ++n, path, ($NF+0)*(unit=="s" ? 1000 : (unit=="µs" ? 0.001 : 1)), "ms"
+      }' || failed ping "${PIPESTATUS[@]}"
+    tailscale status --verbose 2>/dev/null | awk -v peer="$peer" '
+      $1==peer {found=1; print (($5=="active;" || $5=="idle;") && ($6=="hybrid-pq;" || $6=="hybrid-pq") ? "hybrid-pq present" : "hybrid-pq label absent")}
+      END {if(!found) print "peer status unavailable"}' || failed status "${PIPESTATUS[@]}"
+    # TSMP sends traffic through WireGuard. Sample the same peer immediately afterward.
+    tailscale ping --tsmp --c 1 --timeout=4s "$peer" 2>/dev/null |
+      awk '/^pong from /{print "TSMP reply"}' || failed TSMP "${PIPESTATUS[@]}"
+    tailscale status --json 2>/dev/null | PEER="$peer" python3 -c '
 import json, os, sys
+
+def unique_object(pairs):
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise ValueError("Duplicate JSON key")
+    return fields
+
 try:
-    peers = json.load(sys.stdin).get("Peer") or {}
-except (ValueError, AttributeError):
+    document = json.load(sys.stdin, object_pairs_hook=unique_object)
+    peers = document["Peer"]
+    if not isinstance(peers, dict):
+        raise ValueError
+    matches = []
+    for row in peers.values():
+        addresses = row["TailscaleIPs"]
+        if not isinstance(addresses, list) or not all(isinstance(ip, str) for ip in addresses):
+            raise ValueError
+        if os.environ["PEER"] in addresses:
+            matches.append(row.get("Protocol"))
+except (ValueError, TypeError, KeyError):
     sys.exit("Peer status unavailable")
-rows = [p for p in peers.values()
-        if os.environ["PEER"] in p.get("TailscaleIPs", [])]
-value = rows[0].get("Protocol") if len(rows) == 1 else None
+value = matches[0] if len(matches) == 1 else None
 print("protocol", value if value in ("wg-v1", "wg-v1-ts-pqh-v1") else "unavailable or unknown")
-'
-tailscale status --verbose 2>/dev/null | awk -v peer="$peer" '
-  $1==peer {for(i=5;i<=NF;i++) if($i ~ /^hybrid-pq[;,]?$/) seen=1; found=1}
-  END {print (found && seen ? "hybrid marker present" : "hybrid marker unconfirmed")}'
-unset peer
+    ' || failed JSON "${PIPESTATUS[@]}"
+    tailscale status --verbose 2>/dev/null | awk -v peer="$peer" '
+      $1==peer {for(i=5;i<=NF;i++) if($i ~ /^hybrid-pq[;,]?$/) seen=1; found=1}
+      END {print (found && seen ? "hybrid marker present" : "hybrid marker unconfirmed")}' || failed marker "${PIPESTATUS[@]}"
+  ); then
+    printf '%s\n' "$markers"
+  else
+    printf 'Tailscale probe or filter failed\n' >&2
+    exit 1
+  fi
+)
 ```
 
-The JSON example requires Python 3. A TSMP reply and the matching peer’s current protocol field support session-level interpretation. Record an absent or unknown field as inconclusive.
+The Tailscale block buffers its sanitized output until all commands and filters succeed. A nonzero block status discards all markers. The Python 3 filter rejects repeated keys in any JSON object, including identical values. A TSMP reply and the matching peer’s current protocol field support session-level interpretation. Record an absent or unknown field as inconclusive.
 
 Count the classified replies. Leave unfamiliar formats unclassified. A direct route identifies the path. The verbose status label supplies separate evidence about the peer handshake at inspection time. A missing label or row leaves the hybrid observation unconfirmed. [Tailscale CLI](https://tailscale.com/docs/reference/tailscale-cli)
 
 ## 4. Homebrew OpenSSL and curl · TLS 1.3
 
-Use the formula paths to distinguish the Homebrew clients from the system clients. Set a DNS name only, without a scheme, port or path. Use a direct endpoint that supports TLS 1.3 and the target group and has a certificate trusted by the local clients. These commands do not change DNS, trust stores or client settings.
+Continue to the connection probes only after the setup block returns zero. Use the formula paths to distinguish the Homebrew clients from the system clients. Set a DNS name only, without a scheme, port or path. Use a direct endpoint that supports TLS 1.3 and the target group and has a certificate trusted by the local clients. These commands do not change DNS, trust stores or client settings.
 
 ```bash
-ossl="$(brew --prefix openssl@4)/bin/openssl"
-bcurl="$(brew --prefix curl)/bin/curl"
-"$ossl" version | awk '{print $1,$2}'
-"$ossl" list -tls1_3 -tls-groups | tr ': ' '\n\n' | awk '$0=="X25519MLKEM768"'
-"$bcurl" -q --version | awk 'NR==1{print $1,$2;for(i=1;i<=NF;i++)if($i~/^OpenSSL\//)print $i}'
-read -rsp 'Authorized TLS DNS name: ' target; printf '\n'
+tls_setup() {
+  local prefix capabilities
+  prefix=$(brew --prefix openssl@4) || return 1
+  ossl="$prefix/bin/openssl"
+  prefix=$(brew --prefix curl) || return 1
+  bcurl="$prefix/bin/curl"
+  if capabilities=$(
+    exec 2>/dev/null
+    set -o pipefail
+    "$ossl" version | awk '{print $1,$2}' || exit 1
+    "$ossl" list -tls1_3 -tls-groups | tr ': ' '\n\n' | awk '$0=="X25519MLKEM768"' || exit 1
+    "$bcurl" -q --version | awk 'NR==1{print $1,$2;for(i=1;i<=NF;i++)if($i~/^OpenSSL\//)print $i}' || exit 1
+  ); then
+    printf '%s\n' "$capabilities"
+  else
+    printf 'TLS capability probe or filter failed\n' >&2
+    return 1
+  fi
+  read -rsp 'Authorized TLS DNS name: ' target && [[ -n $target ]]
+}
+tls_setup
 ```
 
 ```bash
-env -u SSLKEYLOGFILE "$ossl" s_client -brief -tls1_3 -groups X25519MLKEM768 \
-  -connect "${target}:443" -servername "$target" \
-  -verify_hostname "$target" -verify_return_error </dev/null 2>&1 |
-  awk '/^CONNECTION ESTABLISHED$|^Protocol version: TLSv1\.3$|^Verification: OK$/ {print}
-       /^(Negotiated TLS1.3 group|Peer Temp Key|Server Temp Key): X25519MLKEM768([, ]|$)/ {print "Selected X25519MLKEM768"}'
-printf 's_client exit %s\n' "${PIPESTATUS[0]}"
+(
+  set -o pipefail
+  if markers=$(
+    exec 3>&2 2>/dev/null
+    env -u SSLKEYLOGFILE "$ossl" s_client -brief -tls1_3 -groups X25519MLKEM768 \
+      -connect "${target}:443" -servername "$target" \
+      -verify_hostname "$target" -verify_return_error </dev/null 2>&1 |
+      awk '/^CONNECTION ESTABLISHED$/ {established=1; print}
+           /^Protocol version: TLSv1\.3$/ {tls13=1; print}
+           /^Verification: OK$/ {verified=1; print}
+           /^(Negotiated TLS1.3 group|Peer Temp Key|Server Temp Key): X25519MLKEM768([, ]|$)/ {print "Selected X25519MLKEM768"}
+           END {if (!(established && tls13 && verified)) exit 1}' || {
+        printf 'OpenSSL producer=%s filter=%s\n' "${PIPESTATUS[@]}" >&3
+        exit 1
+      }
+  ); then
+    printf '%s\n' "$markers"
+  else
+    printf 'OpenSSL probe or filter failed\n' >&2
+    exit 1
+  fi
+)
 ```
 
-Require handshake establishment, TLS 1.3, successful certificate verification and exit zero. The hostname option binds verification to the intended DNS identity. With one permitted group and no supplied session for resumption, a completed handshake also gives constrained evidence of selection if the build omits the selected-group line. Record that as an inference.
+A nonzero OpenSSL block status discards all markers. For a successful sample, require handshake establishment, TLS 1.3, successful certificate verification and exit zero. The hostname option binds verification to the intended DNS identity. With one permitted group and no supplied session for resumption, a completed handshake also gives constrained evidence of selection if the build omits the selected-group line. Record that as an inference.
 
 ```bash
 env -u SSLKEYLOGFILE "$bcurl" -q --disallow-username-in-url --globoff --noproxy '*' --silent --output /dev/null --head --max-time 15 \

@@ -10,8 +10,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
       - name: Scan for common secrets
         run: python3 tools/check.py secrets
+      - name: Verify reachable Git history
+        run: python3 tools/check.py history
       - name: Lint Markdown
         run: python3 tools/check.py markdown
       - name: Validate documentation links
