@@ -12,6 +12,11 @@ SECRET = re.compile(
     r"|\bgithub_pat_[A-Za-z0-9_]{40,}"
     r"|\b(?:AKIA|ASIA)[A-Z0-9]{16}\b"
     r"|\bxox[baprs]-[A-Za-z0-9-]{16,}"
+    r"|(?i:authorization\s*:\s*(?:basic|bearer)\s+[a-z0-9+/=_\-.]{12,})"
+    r"|(?i:https?://[^/\s:@]+:[^/\s@]+@)"
+    r"|(?m:^(?:CLIENT_RANDOM|(?:CLIENT|SERVER)_(?:HANDSHAKE_TRAFFIC_SECRET|TRAFFIC_SECRET_0))"
+    r" [0-9a-fA-F]{64} [0-9a-fA-F]{64,}\b)"
+    r"|\bsk-(?:proj-|svcacct-)?[A-Za-z0-9_-]{24,}"
     r"|\bssh-(?:ed25519|rsa) [A-Za-z0-9+/=]{32,}"
 )
 LINK = re.compile(r"\[[^\]]*\]\(([^)]+)\)")
@@ -74,10 +79,43 @@ def check(path, mode):
         yield 0, "unclosed code fence or missing final newline"
 
 
+def scan_history():
+    """Check locally reachable objects without displaying their contents."""
+    git = ["git", "--no-replace-objects"]
+    if subprocess.check_output([*git, "rev-parse", "--is-shallow-repository"]).strip() != b"false":
+        raise SystemExit("history: full checkout required")
+    subprocess.run([*git, "fsck", "--strict", "--no-reflogs", "--no-dangling"],
+                   check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    ids = subprocess.check_output([*git, "rev-list", "--objects", "--all",
+                                   "--no-object-names"]).splitlines()
+    if not ids:
+        raise SystemExit("history: no reachable objects")
+    failures = 0
+    for oid in ids:
+        kind = subprocess.check_output([*git, "cat-file", "-t", oid]).strip()
+        size = int(subprocess.check_output([*git, "cat-file", "-s", oid]))
+        if size > 500_000:
+            print(f"history: oversized {kind.decode()} {oid[:12].decode()}")
+            failures += 1
+            continue
+        data = subprocess.check_output([*git, "cat-file", "-p", oid])
+        try:
+            content = data.decode("utf-8")
+        except UnicodeDecodeError:
+            content = "\x00"
+        if "\x00" in content or SECRET.search(content):
+            print(f"history: inspect {kind.decode()} {oid[:12].decode()} privately")
+            failures += 1
+    print(f"history: {len(ids)} reachable objects, {failures} finding(s)")
+    return failures
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("secrets", "markdown", "links"))
+    parser.add_argument("mode", choices=("secrets", "markdown", "links", "history"))
     mode = parser.parse_args().mode
+    if mode == "history":
+        raise SystemExit(bool(scan_history()))
     names = subprocess.check_output(
         ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"]
     )

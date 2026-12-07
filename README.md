@@ -1,6 +1,6 @@
-# AiCl PQC Lab V1.0.0
+# AiCl PQC Lab
 
-AiCl PQC Lab is a practical, community-oriented security laboratory being prepared for open-source release. It explores post-quantum cryptography (PQC), infrastructure security, secure networking and cryptographic agility through small experiments that readers can repeat on systems they control.
+AiCl PQC Lab is a practical, community-oriented security laboratory released under the MIT license. It explores post-quantum cryptography (PQC), infrastructure security, secure networking and cryptographic agility through small experiments that readers can repeat on systems they control.
 
 **Lab question:** When a client supports hybrid key exchange, how can an observer tell whether a particular connection actually used it? Start with one local check, then follow the same question through SSH, TLS and a private overlay network. The examples name the clients used so that others can compare implementations.
 
@@ -15,7 +15,9 @@ On macOS, open Terminal and run these two offline commands with the system OpenS
 
 The reviewed Mac reported OpenSSH 10.5p1 and printed `mlkem768x25519-sha256`. That line establishes client support. If the query succeeds but returns no matching line, record that outcome with the client version. To see the preference order or test a connection, follow the [validation procedures and prerequisites](docs/validation.md). For a first reading, see the [diagram, glossary and platform matrix](docs/field-guide.md).
 
-## Results at a glance
+The first release was v1.0.0. The latest published maintenance release is v1.0.1. See the [release history](CHANGELOG.md).
+
+## Historical v1.0.0 experiment results
 
 | Experiment | Result | Evidence available |
 | --- | --- | --- |
@@ -26,7 +28,7 @@ The reviewed Mac reported OpenSSH 10.5p1 and printed `mlkem768x25519-sha256`. Th
 | Homebrew curl | Completed a verified HTTPS request restricted to TLS 1.3 and X25519MLKEM768. HTTP 200. | Group inferred from the single-group constraint and successful fresh exchange. |
 | Brave | The original test is owner-reported. The independent closure test and a clean Phase 5 repeat each observed TLS 1.3 and X25519MLKEM768. | In both later tests, Brave reported a secure, uncached document that completed with HTTP 200. The original run’s negotiated group and certificate result were not independently verified. |
 
-The [evidence register](docs/evidence.md) gives the source and limits of each result. The [Phase 4 acceptance record](docs/phase-4-final-acceptance.md) gives the same-session SSH evidence. Ed25519 authenticates the account. Hybrid key exchange establishes transport keys. The [acceptance review](docs/acceptance.md) records what was repeated for this edition. These are client-side experiments. They do not establish production readiness, an independent audit or end-to-end quantum resistance.
+The [evidence register](docs/evidence.md) gives the source and limits of each result. The [Phase 4 acceptance record](docs/phase-4-final-acceptance.md) gives the same-session SSH evidence. Ed25519 authenticates the account. Hybrid key exchange establishes transport keys. The [acceptance review](docs/acceptance.md) records the original v1.0.0 acceptance checks. Earlier PASS, BLOCKED and untested entries describe the dates and scopes of those historical reviews. These are client-side experiments. They do not establish production readiness, an independent audit or end-to-end quantum resistance.
 
 ## Repeating and extending the lab
 
