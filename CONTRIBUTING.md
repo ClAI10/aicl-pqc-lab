@@ -13,6 +13,7 @@ Useful contributions include a missing prerequisite, a correction to an algorith
 python3 tools/check.py secrets
 python3 tools/check.py markdown
 python3 tools/check.py links
+python3 tools/check-doc-examples.py
 ```
 
-These checks use Git and Python 3.9+ with its standard library. They inspect the current checkout, including visible untracked files, and never install tools. The link check resolves local inline Markdown targets and checks the syntax of HTTPS references. External reachability is reviewed separately. When the owner opens the project to submissions, submit a focused change with the sanitized observation and its limitations.
+These checks use Git and Python 3.9+ with its standard library. The documentation test also uses Bash and AWK. It runs synthetic protocol examples without network access or credentials. They inspect the current checkout, including visible untracked files, and never install tools. The link check resolves local inline Markdown targets and checks the syntax of HTTPS references. External reachability is reviewed separately. When the owner opens the project to submissions, submit a focused change with the sanitized observation and its limitations.

@@ -40,24 +40,49 @@ GitHub must already recognize an available SSH credential. This test uses the st
 Start with an empty Bash array (`trust_options=()`) for the standard trust files. If strict checking reports an **unknown** host, use the optional procedure below before repeating this loop. Stop on a changed or revoked key or a fingerprint mismatch. Never suppress the warning.
 
 ```bash
-for group in sntrup761x25519-sha512 mlkem768x25519-sha256 sntrup761x25519-sha512@openssh.com; do
-  printf 'Requested %s\n' "$group"
-  /usr/bin/ssh -F /dev/null -vT -o BatchMode=yes -o ConnectTimeout=10 \
-    -o StrictHostKeyChecking=yes -o UpdateHostKeys=no -o ControlMaster=no \
-    "${trust_options[@]}" -o "KexAlgorithms=$group" git@github.com </dev/null 2>&1 |
-    awk '{sub(/\r$/, )}
-         /^debug1: kex: algorithm: (mlkem768x25519-sha256|sntrup761x25519-sha512(@openssh\.com)?)$/{print "Selected", $NF}
-         /^debug1: SSH2_MSG_NEWKEYS sent$/{print "NEWKEYS sent"}
-         /^debug1: SSH2_MSG_NEWKEYS received$/{print "NEWKEYS received"}
-         /Host key verification failed/{print "Host verification failed"}
-         /^Authenticated to .* using "publickey"\.$/{verified=1}
-         /successfully authenticated, but GitHub does not provide shell access/{greeting=1}
-         END {if(verified && greeting) print "GitHub account authenticated"}'
-  printf 'ssh exit %s\n' "${PIPESTATUS[0]}"
-done
+(
+  for group in sntrup761x25519-sha512 mlkem768x25519-sha256 sntrup761x25519-sha512@openssh.com; do
+    printf 'Requested %s\n' "$group"
+    if ssh_output=$(/usr/bin/ssh -F /dev/null -vT -o BatchMode=yes -o ConnectTimeout=10 \
+      -o StrictHostKeyChecking=yes -o UpdateHostKeys=no -o ControlMaster=no \
+      ${trust_options[@]+"${trust_options[@]}"} -o "KexAlgorithms=$group" git@github.com </dev/null 2>&1); then
+      ssh_exit=0
+    else
+      ssh_exit=$?
+    fi
+    if ! markers=$(awk -v group="$group" -v ssh_exit="$ssh_exit" '
+      { sub(/\r$/, "") }
+      /^debug1: kex: algorithm: / && $NF==group {
+        selected=1
+        print "Selected", $NF
+      }
+      /^debug1: Host \047github[.]com\047 is known and matches the .* host key[.]$/ && selected { trusted=1 }
+      /^debug1: SSH2_MSG_NEWKEYS sent$/ && trusted { sent=1 }
+      /^debug1: SSH2_MSG_NEWKEYS received$/ && sent { received=1 }
+      /Host key verification failed|REMOTE HOST IDENTIFICATION HAS CHANGED|REVOKED HOST KEY/ {
+        host_failed=1
+        print "Host verification failed"
+      }
+      /^Authenticated to .* using "publickey"[.]$/ && received { verified=1 }
+      /^Hi [^!]+! You\047ve successfully authenticated, but GitHub does not provide shell access[.]$/ && verified {
+        greeting=1
+      }
+      END {
+        if (!host_failed && sent) print "NEWKEYS sent"
+        if (!host_failed && received) print "NEWKEYS received"
+        if (ssh_exit==1 && received && verified && greeting && !host_failed)
+          print "GitHub account authenticated"
+      }' <<< "$ssh_output"); then
+      printf 'SSH evidence filter failed (SSH exit %s)\n' "$ssh_exit" >&2
+      exit 2
+    fi
+    if [[ -n $markers ]]; then printf '%s\n' "$markers"; fi
+    printf 'ssh exit %s\n' "$ssh_exit"
+  done
+)
 ```
 
-The authentication marker requires both the local client’s public-key authentication event and the GitHub greeting. A selected algorithm alone leaves authentication unverified. GitHub documents exit 1 for its successful shell-free test. Exit 1 alone is ambiguous. If the peer lacks the requested spelling, record a failed or inconclusive probe. The vendor-suffixed SNTRUP alias is a distinct wire name. Testing it separately is a new experiment. [GitHub SSH test](https://docs.github.com/en/authentication/connecting-to-github-with-ssh/testing-your-ssh-connection)
+The authentication marker requires the requested group, a verified host, both NEWKEYS messages, the client’s public-key authentication event, the GitHub greeting and exit 1 on the same connection. GitHub documents exit 1 for its successful shell-free test. Other combinations leave authentication unverified. A block exit of 0 means the loop ran and the filters completed. Confirm authentication only for an attempt that prints `GitHub account authenticated`. If the evidence filter fails, the block stops with exit 2 and discards that attempt’s markers. Treat it as a validation error. If the peer lacks the requested spelling, record a failed or inconclusive probe. The vendor-suffixed SNTRUP alias is a distinct wire name. Testing it separately is a new experiment. [GitHub SSH test](https://docs.github.com/en/authentication/connecting-to-github-with-ssh/testing-your-ssh-connection)
 
 ### Optional process-only host trust for an unknown GitHub host
 
